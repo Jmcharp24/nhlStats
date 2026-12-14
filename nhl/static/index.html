@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NHL Query Workbench</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #16191f; --muted: #5d6470; --faint: #8a919c;
+    --line: #e3e6eb; --line-strong: #cfd4db; --accent: #1f5fbf; --accent-ink: #ffffff;
+    --accent-soft: #e8f0fc; --danger: #b42318; --ok: #1a7f4b; --code-bg: #fbfbfc;
+    --row-hover: #f3f6fa; --shadow: 0 1px 2px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a20; --ink: #e7e9ee; --muted: #a3aab6; --faint: #7a8290;
+      --line: #262a33; --line-strong: #353a45; --accent: #5b9bff; --accent-ink: #0b1220;
+      --accent-soft: #1b2a44; --danger: #ff7a6b; --ok: #4cc38a; --code-bg: #12151a;
+      --row-hover: #1d212a; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
+         background: var(--bg); display: grid; grid-template-rows: auto 1fr; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  code, textarea, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--panel);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .1px; }
+  #status { margin-left: auto; color: var(--muted); font-size: 12.5px; display: flex; gap: 14px; align-items: center; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); margin-right: 6px; vertical-align: 1px; }
+  .dot.live { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+
+  .layout { display: grid; grid-template-columns: 280px 1fr; min-height: 0; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .aside-top { padding: 12px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+  .aside-scroll { overflow: auto; flex: 1; }
+  .section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--faint);
+                   padding: 12px 14px 6px; font-weight: 600; }
+  .qitem { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 14px;
+           cursor: pointer; border-left: 3px solid transparent; }
+  .qitem:hover { background: var(--row-hover); }
+  .qitem.active { background: var(--accent-soft); border-left-color: var(--accent); }
+  .qitem .n { font-weight: 600; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .qitem .d { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft);
+           color: var(--accent); letter-spacing: .3px; }
+  details.tbl summary { cursor: pointer; padding: 4px 14px; font-size: 13px; list-style: none; }
+  details.tbl summary::before { content: "▸"; color: var(--faint); display: inline-block; width: 14px; }
+  details.tbl[open] summary::before { content: "▾"; }
+  details.tbl summary:hover { background: var(--row-hover); }
+  .col { display: flex; justify-content: space-between; padding: 2px 14px 2px 32px; font-size: 12px; cursor: pointer; }
+  .col:hover { background: var(--row-hover); }
+  .col span:last-child { color: var(--faint); }
+
+  input[type=text], input[type=search], textarea { background: var(--panel); border: 1px solid var(--line-strong);
+           border-radius: 6px; padding: 6px 9px; outline: none; }
+  input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .btn { border: 1px solid var(--line-strong); background: var(--panel); border-radius: 6px; padding: 6px 12px;
+         cursor: pointer; font-weight: 550; white-space: nowrap; }
+  .btn:hover { background: var(--row-hover); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.danger { color: var(--danger); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .kbd { font-size: 11px; opacity: .75; margin-left: 6px; font-weight: 500; }
+
+  main { display: grid; grid-template-rows: auto auto auto 1fr; min-height: 0; min-width: 0; }
+  .meta { display: grid; grid-template-columns: 220px 1fr auto auto; gap: 8px; padding: 12px 18px 8px; align-items: center; }
+  .meta label.chk { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .actions { display: flex; gap: 6px; }
+  .editor-wrap { padding: 0 18px; }
+  textarea#sql { width: 100%; height: 220px; resize: vertical; background: var(--code-bg); font-size: 13px;
+                 line-height: 1.5; tab-size: 2; padding: 10px 12px; }
+  .runbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; padding: 10px 18px 12px;
+            border-bottom: 1px solid var(--line); }
+  .param { display: grid; gap: 2px; }
+  .param label { font-size: 11.5px; color: var(--muted); }
+  .param input { width: 120px; }
+  .runbar .spacer { flex: 1; }
+  #dirty { color: var(--faint); font-size: 12px; align-self: center; }
+
+  #results { overflow: auto; padding: 14px 18px 24px; min-height: 0; }
+  .res-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 8px; }
+  .res-head h2 { font-size: 14px; margin: 0; }
+  .res-head .info { color: var(--muted); font-size: 12.5px; }
+  .res-head .btn { margin-left: auto; padding: 3px 10px; font-size: 12.5px; }
+  .tablebox { border: 1px solid var(--line); border-radius: 8px; overflow: auto; background: var(--panel);
+              box-shadow: var(--shadow); max-height: 70vh; }
+  .stack .tablebox { max-height: 420px; }
+  .stack section + section { margin-top: 26px; }
+  table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 13px; }
+  th, td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); font-weight: 600; font-size: 12px; color: var(--muted);
+       cursor: pointer; user-select: none; border-bottom: 1px solid var(--line-strong); z-index: 1; }
+  th:hover { color: var(--ink); }
+  th .arrow { color: var(--accent); margin-left: 4px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.null { color: var(--faint); }
+  tbody tr:hover td { background: var(--row-hover); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .error { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent);
+           border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); padding: 10px 12px;
+           border-radius: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+           padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: .95; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    .meta { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>NHL Query Workbench</h1>
+  <div id="status"></div>
+</header>
+<div class="layout">
+  <aside>
+    <div class="aside-top">
+      <input type="search" id="filter" placeholder="Filter queries…" aria-label="Filter saved queries">
+      <div style="display:flex; gap:6px">
+        <button class="btn" id="newBtn" style="flex:1">+ New query</button>
+        <button class="btn" id="dailyBtn" style="flex:1" title="Run every query marked daily">Run daily</button>
+      </div>
+    </div>
+    <div class="aside-scroll">
+      <div class="section-label">Saved queries</div>
+      <div id="qlist"></div>
+      <div class="section-label">Tables <span style="text-transform:none;letter-spacing:0;font-weight:400">· click a column to insert it</span></div>
+      <div id="schema"></div>
+    </div>
+  </aside>
+  <main>
+    <div class="meta">
+      <input type="text" id="qname" class="mono" placeholder="query_name" aria-label="Query name">
+      <input type="text" id="qdesc" placeholder="What this query shows" aria-label="Description">
+      <label class="chk"><input type="checkbox" id="qdaily"> Include in daily</label>
+      <div class="actions">
+        <button class="btn" id="saveBtn">Save</button>
+        <button class="btn danger" id="delBtn">Delete</button>
+      </div>
+    </div>
+    <div class="editor-wrap">
+      <textarea id="sql" spellcheck="false" aria-label="SQL"
+        placeholder="SELECT * FROM games ORDER BY game_date DESC LIMIT 20&#10;&#10;Use :name for inputs, e.g.  WHERE home_abbrev = :team"></textarea>
+    </div>
+    <div class="runbar">
+      <div id="params" style="display:contents"></div>
+      <span class="spacer"></span>
+      <span id="dirty"></span>
+      <button class="btn primary" id="runBtn">Run<span class="kbd" id="runKbd"></span></button>
+    </div>
+    <div id="results"><div class="empty">Pick a saved query on the left, or write one and press Run.</div></div>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+$('#runKbd').textContent = isMac ? '⌘↵' : 'Ctrl+↵';
+
+let queries = [], current = null, paramValues = {}, saved = '';
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: {'Content-Type': 'application/json'}, ...opts,
+                                body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800); }
+
+// ---------------------------------------------------------------- status + sidebar
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    const when = s.last_run ? new Date(s.last_run[0]).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : 'never';
+    $('#status').innerHTML =
+      `<span><span class="dot ${s.live ? 'live' : ''}"></span>${s.live ? s.live + ' live' : 'No live games'}</span>` +
+      `<span>${s.final_games} games through ${s.latest_game ?? '—'}</span><span>Last refresh ${esc(when)}</span>`;
+  } catch (e) { $('#status').textContent = 'Database not reachable'; }
+}
+async function loadQueries() {
+  queries = await api('/api/queries');
+  renderList();
+}
+function renderList() {
+  const f = $('#filter').value.toLowerCase();
+  $('#qlist').innerHTML = queries
+    .filter(q => !f || q.name.includes(f) || q.description.toLowerCase().includes(f))
+    .map(q => `<button class="qitem ${current === q.name ? 'active' : ''}" data-name="${esc(q.name)}">
+        <div class="n">${esc(q.name)}${q.daily ? '<span class="badge">DAILY</span>' : ''}</div>
+        <div class="d">${esc(q.description)}</div></button>`).join('')
+    || '<div class="empty" style="padding:12px">No matches</div>';
+}
+async function loadSchema() {
+  const s = await api('/api/schema');
+  $('#schema').innerHTML = s.map(t => `<details class="tbl"><summary class="mono">${esc(t.table)}</summary>
+      ${t.columns.map(c => `<div class="col mono" data-ins="${esc(c.name)}"><span>${esc(c.name)}</span><span>${esc(c.type.toLowerCase())}</span></div>`).join('')}
+    </details>`).join('');
+}
+$('#qlist').addEventListener('click', e => {
+  const b = e.target.closest('.qitem'); if (!b) return;
+  if (isDirty() && !confirm('Discard unsaved changes?')) return;
+  openQuery(queries.find(q => q.name === b.dataset.name), true);
+});
+$('#schema').addEventListener('click', e => {
+  const c = e.target.closest('[data-ins]'); if (!c) return;
+  insertAtCursor(c.dataset.ins);
+});
+$('#filter').addEventListener('input', renderList);
+
+// ---------------------------------------------------------------- editor
+function insertAtCursor(text) {
+  const ta = $('#sql'); const [a, b] = [ta.selectionStart, ta.selectionEnd];
+  ta.setRangeText(text, a, b, 'end'); ta.focus(); onSqlChange();
+}
+function openQuery(q, run) {
+  current = q ? q.name : null;
+  $('#qname').value = q ? q.name : '';
+  $('#qdesc').value = q ? q.description : '';
+  $('#qdaily').checked = q ? q.daily : false;
+  $('#sql').value = q ? q.sql : '';
+  paramValues = {};
+  if (q) q.params.forEach(p => paramValues[p.name] = p.default);
+  saved = snapshot();
+  renderParams(); renderList(); updateDirty();
+  $('#delBtn').disabled = !q;
+  if (q && run) runCurrent();
+}
+function paramsIn(sql) {
+  const clean = sql.replace(/--[^\n]*/g, '').replace(/'(?:[^']|'')*'/g, "''");
+  const out = []; for (const m of clean.matchAll(/(?<![:\w]):([A-Za-z_]\w*)/g)) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+function renderParams() {
+  const names = paramsIn($('#sql').value);
+  $('#params').innerHTML = names.map(n => `<div class="param"><label for="p_${n}">:${esc(n)}</label>
+      <input type="text" id="p_${n}" data-p="${esc(n)}" value="${esc(paramValues[n] ?? '')}"></div>`).join('');
+}
+$('#params').addEventListener('input', e => { if (e.target.dataset.p) { paramValues[e.target.dataset.p] = e.target.value; updateDirty(); } });
+$('#params').addEventListener('keydown', e => { if (e.key === 'Enter') runCurrent(); });
+let paramTimer;
+function onSqlChange() { clearTimeout(paramTimer); paramTimer = setTimeout(renderParams, 250); updateDirty(); }
+$('#sql').addEventListener('input', onSqlChange);
+['#qname', '#qdesc', '#qdaily'].forEach(s => $(s).addEventListener('input', updateDirty));
+$('#sql').addEventListener('keydown', e => {
+  if (e.key === 'Tab') { e.preventDefault(); insertAtCursor('  '); }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); runCurrent(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+});
+function snapshot() { return JSON.stringify([$('#qname').value, $('#qdesc').value, $('#qdaily').checked, $('#sql').value, paramValues]); }
+function isDirty() { return snapshot() !== saved && $('#sql').value.trim() !== ''; }
+function updateDirty() { $('#dirty').textContent = isDirty() ? (current ? 'Unsaved changes' : 'Not saved') : ''; }
+window.addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
+
+$('#newBtn').addEventListener('click', () => {
+  if (isDirty() && !confirm('Discard unsaved changes?')) return;
+  openQuery(null); $('#results').innerHTML = '<div class="empty">Write a query and press Run.</div>'; $('#sql').focus();
+});
+
+async function save() {
+  const name = $('#qname').value.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '');
+  if (!name) { $('#qname').focus(); return toast('Give the query a name first'); }
+  if (!$('#sql').value.trim()) return toast('Nothing to save');
+  if (name !== current && queries.some(q => q.name === name) && !confirm(`Overwrite the saved query "${name}"?`)) return;
+  const p = {}; paramsIn($('#sql').value).forEach(n => p[n] = paramValues[n] ?? '');
+  try {
+    const q = await api('/api/queries', { method: 'POST', body: { name, description: $('#qdesc').value,
+                                          daily: $('#qdaily').checked, sql: $('#sql').value, params: p } });
+    await loadQueries(); openQuery(q, false); toast(`Saved ${name}`);
+  } catch (e) { toast(e.message); }
+}
+$('#saveBtn').addEventListener('click', save);
+$('#delBtn').addEventListener('click', async () => {
+  if (!current || !confirm(`Delete the saved query "${current}"? This removes queries/${current}.sql.`)) return;
+  await api('/api/queries/' + encodeURIComponent(current), { method: 'DELETE' });
+  toast(`Deleted ${current}`); await loadQueries(); openQuery(null);
+});
+
+// ---------------------------------------------------------------- running + results
+async function execute(sql, params) {
+  return api('/api/run', { method: 'POST', body: { sql, params } });
+}
+async function runCurrent() {
+  const sql = $('#sql').value; if (!sql.trim()) return;
+  $('#runBtn').disabled = true; $('#results').innerHTML = '<div class="empty">Running…</div>';
+  try {
+    const r = await execute(sql, paramValues);
+    $('#results').innerHTML = ''; $('#results').append(resultSection($('#qname').value || 'Result', '', r));
+  } catch (e) { $('#results').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+  finally { $('#runBtn').disabled = false; }
+}
+$('#runBtn').addEventListener('click', runCurrent);
+
+$('#dailyBtn').addEventListener('click', async () => {
+  if (isDirty() && !confirm('Discard unsaved changes?')) return;
+  openQuery(null);
+  const daily = queries.filter(q => q.daily);
+  const box = document.createElement('div'); box.className = 'stack';
+  $('#results').innerHTML = ''; $('#results').append(box);
+  for (const q of daily) {
+    const params = Object.fromEntries(q.params.map(p => [p.name, p.default]));
+    try { box.append(resultSection(q.name, q.description, await execute(q.sql, params))); }
+    catch (e) { const s = document.createElement('section'); s.innerHTML = `<div class="res-head"><h2>${esc(q.name)}</h2></div><div class="error">${esc(e.message)}</div>`; box.append(s); }
+  }
+  if (!daily.length) box.innerHTML = '<div class="empty">No queries are marked daily yet.</div>';
+});
+
+const fmt = v => v === null ? 'null' : typeof v === 'number' && !Number.isInteger(v)
+  ? (Math.abs(v) >= 100 ? v.toFixed(1) : String(+v.toFixed(3))) : String(v);
+
+function resultSection(title, desc, r) {
+  const sec = document.createElement('section');
+  const numeric = r.columns.map((_, i) => r.rows.length > 0 && r.rows.every(row => row[i] === null || typeof row[i] === 'number'));
+  let sort = { i: -1, dir: 1 }, rows = r.rows.slice();
+  sec.innerHTML = `<div class="res-head"><h2>${esc(title)}</h2>
+      <span class="info">${desc ? esc(desc) + ' · ' : ''}${r.rows.length.toLocaleString()} row${r.rows.length === 1 ? '' : 's'}${r.truncated ? ' (first 5,000 shown)' : ''} · ${r.ms} ms</span>
+      <button class="btn csv">Download CSV</button></div><div class="tablebox"></div>`;
+  const box = sec.querySelector('.tablebox');
+  function draw() {
+    if (!r.columns.length) { box.innerHTML = '<div class="empty">Query returned no columns.</div>'; return; }
+    box.innerHTML = `<table><thead><tr>${r.columns.map((c, i) =>
+        `<th class="${numeric[i] ? 'num' : ''}" data-i="${i}">${esc(c)}${sort.i === i ? `<span class="arrow">${sort.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.map(row => `<tr>${row.map((v, i) =>
+        `<td class="${numeric[i] ? 'num' : ''} ${v === null ? 'null' : ''}">${esc(fmt(v))}</td>`).join('')}</tr>`).join('')
+        : `<tr><td colspan="${r.columns.length}" class="empty">No rows</td></tr>`}</tbody></table>`;
+  }
+  box.addEventListener('click', e => {
+    const th = e.target.closest('th'); if (!th) return;
+    const i = +th.dataset.i; sort = { i, dir: sort.i === i ? -sort.dir : (numeric[i] ? -1 : 1) };
+    rows.sort((a, b) => a[i] === b[i] ? 0 : a[i] === null ? 1 : b[i] === null ? -1 : (a[i] < b[i] ? -1 : 1) * sort.dir);
+    draw();
+  });
+  sec.querySelector('.csv').addEventListener('click', () => {
+    const cell = v => v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+    const csv = [r.columns, ...rows].map(row => row.map(cell).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `${(title || 'result').replace(/[^\w-]+/g, '_')}.csv`; a.click();
+  });
+  draw();
+  return sec;
+}
+
+Promise.all([loadQueries(), loadSchema(), loadStatus()]).then(() => {
+  const first = queries.find(q => q.name === 'standings') || queries[0];
+  if (first) openQuery(first, true);
+});
+setInterval(loadStatus, 60000);
+</script>
+</body>
+</html>

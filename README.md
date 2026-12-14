@@ -75,6 +75,28 @@ python -m nhl.query --sql "select * from games where home_abbrev='TOR' order by 
 To add a query, drop a `.sql` file in `queries/`. The first comment line is its description. Add
 `-- daily` to include it in `daily`, and `-- param: name=default` lines for `:name` binds.
 
+## Query workbench (browser UI)
+
+```bash
+python3 -m nhl.web --open        # http://127.0.0.1:8050
+```
+
+A local page for writing, saving and running queries:
+- **Saved queries** are listed on the left. Click one to load it and run it.
+- **Parameters:** write `:name` anywhere in the SQL and an input box for it appears. Values you
+  type are saved as that query's defaults.
+- **Daily:** tick *Include in daily* to add a query to the **Run daily** dashboard, which runs
+  every daily query and stacks the results.
+- **Results:** click a column header to sort; **Download CSV** exports what's shown (up to
+  5,000 rows).
+- **Schema browser:** expand a table and click a column to insert its name into the editor.
+- **Shortcuts:** Ctrl/⌘+Enter runs, Ctrl/⌘+S saves.
+
+Queries run on a read-only connection with a 15-second limit, so nothing typed here can change the
+data. Saved queries are written to `queries/*.sql`, so they also work with `python3 -m nhl.query`.
+The page only listens on your own computer; add `--host 0.0.0.0` to open it from a phone on the
+same Wi-Fi.
+
 ## Roadmap: phase 3, modeling
 
 The data already supports team-level outcome models: MoneyPuck history goes back to 2008, and NHL
