@@ -21,6 +21,14 @@ Inputs (each team's own, then the opponent's with an `opp_` prefix):
   l{n}_gf_per_game / l{n}_ga_per_game         the team's goals for / against per game over its
                    last n games
   Rolling inputs are NULL until the team has played n games that season.
+  std_{stat} / l5_{stat}   MoneyPuck advanced stats, season to date / last 5 games, built from
+                   summed counts (not averaged percentages). Stats: xgf_pg, xga_pg (expected
+                   goals for/against per game, all situations), xg_pct_5v5, cf_pct_5v5 (Corsi),
+                   ff_pct_5v5 (Fenwick), sa_cf_pct_5v5 (score-adjusted Corsi), hd_pct_5v5
+                   (high-danger shot share), pdo_5v5 (shooting% + save%, x1000), pp_xgf60 /
+                   pk_xga60 (xG per 60 on the 5v4 power play / 4v5 penalty kill), gsax_pg (expected
+                   minus actual goals against per game: goaltending) and gax_pg (goals minus
+                   expected goals for per game: finishing).
 
 Outputs (this game; NULL until it is final):
   goals_for, goals_against, total_goals, win, went_to_ot,
@@ -52,7 +60,12 @@ ROLLING_COLS = [f"l{n}_{kind}_{side}_{tag(x)}"
                 for side in ("over", "under")
                 for x in lines]
 AVG_COLS = [f"l{n}_{k}_per_game" for n in WINDOWS for k in ("gf", "ga")]
-PRE_COLS = ["season_game_no", "rest_days", "back_to_back", "travel_miles"] + ROLLING_COLS + AVG_COLS
+ADV_STATS = ["xgf_pg", "xga_pg", "xg_pct_5v5", "cf_pct_5v5", "ff_pct_5v5", "sa_cf_pct_5v5",
+             "hd_pct_5v5", "pdo_5v5", "pp_xgf60", "pk_xga60", "gsax_pg", "gax_pg"]
+ADV_WINDOWS = {"std": None, "l5": 5}   # season to date, last 5 games
+ADV_COLS = [f"{w}_{st}" for w in ADV_WINDOWS for st in ADV_STATS]
+PRE_COLS = (["season_game_no", "rest_days", "back_to_back", "travel_miles"] + ROLLING_COLS + AVG_COLS
+            + ADV_COLS)
 OUT_COLS = (["goals_for", "goals_against", "total_goals", "win", "went_to_ot"]
             + [f"team_{side}_{tag(x)}" for side in ("over", "under") for x in TEAM_LINES]
             + [f"game_{side}_{tag(x)}" for side in ("over", "under") for x in GAME_LINES])
@@ -70,6 +83,46 @@ def outcomes(gf, ga):
     for x in GAME_LINES:
         o[f"game_over_{tag(x)}"], o[f"game_under_{tag(x)}"] = int(total > x), int(total < x)
     return o
+
+
+def mp_components(con):
+    """Per (game_id, team): the MoneyPuck counts the advanced stats are built from."""
+    comp = collections.defaultdict(dict)
+    for r in con.execute("""SELECT game_id, team_abbrev, situation, xg_for, xg_against, goals_for,
+                                  goals_against, shot_att_for, shot_att_against, fenwick_for,
+                                  fenwick_against, score_adjusted_shots_attempts_for sacf,
+                                  score_adjusted_shots_attempts_against saca, hd_shots_for,
+                                  hd_shots_against, sog_for, sog_against, ice_time
+                           FROM mp_team_games WHERE situation IN ('all', '5on5', '5on4', '4on5')"""):
+        comp[(r["game_id"], r["team_abbrev"])][r["situation"]] = dict(r)
+    return comp
+
+
+def _ratio(a, b, scale=1.0):
+    return None if not b else round(scale * a / b, 3)
+
+
+def adv_stats(games):
+    """Advanced stats from a list of per-game MoneyPuck components (sums, then ratios)."""
+    if not games:
+        return {st: None for st in ADV_STATS}
+    S = lambda sit, k: sum((g[sit][k] or 0) for g in games)
+    n = len(games)
+    return {
+        "xgf_pg": _ratio(S("all", "xg_for"), n), "xga_pg": _ratio(S("all", "xg_against"), n),
+        "xg_pct_5v5": _ratio(S("5on5", "xg_for"), S("5on5", "xg_for") + S("5on5", "xg_against"), 100),
+        "cf_pct_5v5": _ratio(S("5on5", "shot_att_for"), S("5on5", "shot_att_for") + S("5on5", "shot_att_against"), 100),
+        "ff_pct_5v5": _ratio(S("5on5", "fenwick_for"), S("5on5", "fenwick_for") + S("5on5", "fenwick_against"), 100),
+        "sa_cf_pct_5v5": _ratio(S("5on5", "sacf"), S("5on5", "sacf") + S("5on5", "saca"), 100),
+        "hd_pct_5v5": _ratio(S("5on5", "hd_shots_for"), S("5on5", "hd_shots_for") + S("5on5", "hd_shots_against"), 100),
+        "pdo_5v5": (None if not S("5on5", "sog_for") or not S("5on5", "sog_against") else
+                    round(1000 * (S("5on5", "goals_for") / S("5on5", "sog_for")
+                                  + 1 - S("5on5", "goals_against") / S("5on5", "sog_against")), 1)),
+        "pp_xgf60": _ratio(S("5on4", "xg_for"), S("5on4", "ice_time"), 3600),
+        "pk_xga60": _ratio(S("4on5", "xg_against"), S("4on5", "ice_time"), 3600),
+        "gsax_pg": _ratio(S("all", "xg_against") - S("all", "goals_against"), n),
+        "gax_pg": _ratio(S("all", "goals_for") - S("all", "xg_for"), n),
+    }
 
 
 def pre_game(st, game_date, game_loc):
@@ -90,6 +143,10 @@ def pre_game(st, game_date, game_loc):
             f[f"l{n}_game_under_{tag(x)}"] = None if last is None else sum(t < x for _, t in last)
         f[f"l{n}_gf_per_game"] = None if last is None else round(sum(gf for gf, _ in last) / n, 3)
         f[f"l{n}_ga_per_game"] = None if last is None else round(sum(t - gf for gf, t in last) / n, 3)
+    for w, size in ADV_WINDOWS.items():
+        window = st["adv"] if size is None else (st["adv"][-size:] if len(st["adv"]) >= size else [])
+        for k, v in adv_stats(window).items():
+            f[f"{w}_{k}"] = v
     return f
 
 
@@ -111,6 +168,7 @@ def build(con, log=print):
         v = home_venue.get((season, team)) or home_venue.get(("any", team))
         return VENUES.get(v)
 
+    mp = mp_components(con)
     unknown = set()
     state = {}
     rows = []
@@ -128,7 +186,7 @@ def build(con, log=print):
             for team in (g["home_abbrev"], g["away_abbrev"]):
                 st = state.setdefault((g["season"], team), {
                     "last_date": None, "loc": home_loc(g["season"], team), "gp": 0,
-                    "hist": collections.deque(maxlen=max(WINDOWS))})
+                    "hist": collections.deque(maxlen=max(WINDOWS)), "adv": []})
                 sides[team] = pre_game(st, date, loc)
             final = (g["game_state"] in ("OFF", "FINAL")
                      and g["home_score"] is not None and g["away_score"] is not None)
@@ -152,13 +210,16 @@ def build(con, log=print):
                 st["last_date"], st["loc"] = date, loc
                 st["gp"] += 1
                 st["hist"].append((gf, gf + ga))
+                c = mp.get((g["game_id"], team))
+                if c and all(k in c for k in ("all", "5on5", "5on4", "4on5")):
+                    st["adv"].append(c)   # MoneyPuck posts a day late: a missing game is skipped
 
     con.execute("DROP VIEW IF EXISTS model_games")
     con.execute("DROP TABLE IF EXISTS model_team_games")
     types = {c: "INTEGER" for c in ALL_COLS}
     types.update({"game_date": "TEXT", "team": "TEXT", "opp": "TEXT", "venue": "TEXT",
                   "travel_miles": "REAL", "opp_travel_miles": "REAL"})
-    types.update({p + c: "REAL" for c in AVG_COLS for p in ("", "opp_")})
+    types.update({p + c: "REAL" for c in AVG_COLS + ADV_COLS for p in ("", "opp_")})
     con.execute(f"CREATE TABLE model_team_games ({', '.join(f'{c} {types[c]}' for c in ALL_COLS)},"
                 " PRIMARY KEY (game_id, team))")
     con.executemany(f"INSERT INTO model_team_games VALUES ({', '.join('?' * len(ALL_COLS))})", rows)

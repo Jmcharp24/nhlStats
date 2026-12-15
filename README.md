@@ -151,6 +151,7 @@ game, one per team; the view `model_games` (= `WHERE is_home = 1`) has one row p
 | `l{n}_team_over_{1_5,2_5,3_5}` / `l{n}_team_under_…` | in the team's last n games (n = 1–5), how often it scored over / under the line |
 | `l{n}_game_over_{5_5,6_5,7_5}` / `l{n}_game_under_…` | same for total goals in those games |
 | `l{n}_gf_per_game` / `l{n}_ga_per_game` | goals for / against per game over the team's last n games |
+| `std_{stat}` / `l5_{stat}` | MoneyPuck stats season to date / last 5 games, from summed counts: `xgf_pg`, `xga_pg`, `xg_pct_5v5`, `cf_pct_5v5` (Corsi), `ff_pct_5v5` (Fenwick), `sa_cf_pct_5v5` (score-adjusted Corsi), `hd_pct_5v5` (high-danger share), `pdo_5v5`, `pp_xgf60`, `pk_xga60`, `gsax_pg` (goaltending), `gax_pg` (finishing) |
 
 | Outputs (this game) | |
 |---|---|
@@ -181,6 +182,27 @@ python3 -m nhl.ingest backfill --season 20232024 --no-details
 
 Team-level models use standard errors clustered by game, because the two rows of a game aren't
 independent.
+
+### Advanced stats, PCA and clustering: `nhl.advanced`
+
+```bash
+python3 -m nhl.advanced      # reports/advanced_report.md + charts
+```
+
+Compares each team's pre-game MoneyPuck stats with its opponent's (a **gap** = team − opponent,
+or home − away per game), plus both-team sums (combined pace, goaltending, finishing):
+1. **Screen:** every gap × every outcome, FDR-corrected, as an effect per standard deviation.
+2. **Prediction:** adds advanced stats to the best earlier model in four forms: team levels,
+   gaps, principal components, cluster membership. Each gets a joint test and an
+   out-of-sample score on the current season.
+3. **PCA** on the 15 season-to-date matchup inputs: the few independent dimensions matchups vary
+   along, with a loadings heatmap.
+4. **k-means** on those components, each rescaled to equal weight, picking the best-separated k
+   of 4–6: matchup types, their profiles, outcome rates with 95% intervals, and a check that the
+   pattern holds on the held-out season.
+
+PCA and clustering are fit on earlier seasons only. Each game's type and component scores are
+written to `reports/advanced_report_clusters.csv`.
 
 ## Roadmap: next modeling steps
 
