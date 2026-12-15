@@ -34,7 +34,7 @@ from statsmodels.stats.multitest import multipletests
 from .db import DEFAULT_DB, connect
 from .features import ADV_STATS
 from .model import (GAME_TARGETS, SCHEDULE, TEAM_TARGETS, averages, block_p, fit, fmt_p, load,
-                    log_loss, oos_score, table)
+                    log_loss, oos_score, require_history, table)
 
 warnings.filterwarnings("ignore")
 
@@ -351,6 +351,7 @@ def season_label(s):
 
 def report(con, out_path):
     team, game = prep(con)
+    require_history(con, game, need_moneypuck=True)
     test_season = int(game.season.max())
     out_dir = os.path.dirname(out_path)
     os.makedirs(out_dir, exist_ok=True)

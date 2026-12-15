@@ -27,7 +27,7 @@ import pandas as pd
 from . import advanced as A
 from .db import DEFAULT_DB, connect
 from .features import ADV_STATS
-from .model import GAME_TARGETS, SCHEDULE, TEAM_TARGETS, averages, fit
+from .model import GAME_TARGETS, SCHEDULE, TEAM_TARGETS, averages, fit, require_history
 
 warnings.filterwarnings("ignore")
 
@@ -76,6 +76,7 @@ def describe_types(s):
 
 def run(con, days=None, log=print):
     team, game = A.prep(con)
+    require_history(con, game, need_moneypuck=True)
     test_season = int(game.season.max())
     s = A.fit_structure(game, test_season)
     game = with_dummies(s["data"], s)

@@ -74,6 +74,44 @@ def load(con, upcoming=False):
     return df.dropna(subset=need).reset_index(drop=True)
 
 
+def require_history(con, usable, need_moneypuck=False, seasons_back=3):
+    """Stop with a clear fix-it message unless `usable` (final games with complete inputs) spans at
+    least two seasons: models train on earlier seasons and are checked on the current one."""
+    found = sorted(int(x) for x in pd.unique(usable["season"])) if len(usable) else []
+    if len(found) >= 2:
+        return
+    cur = con.execute("SELECT MAX(season) FROM games WHERE game_type = 2").fetchone()[0]
+    if cur is None:
+        raise SystemExit("No games loaded yet. Run: python3 -m nhl.ingest backfill --season 20262027")
+    start = cur // 10000
+    lines, fixes = [], []
+    for y in range(start - seasons_back, start + 1):
+        sid = y * 10000 + y + 1
+        n_games = con.execute("SELECT COUNT(*) FROM games WHERE season=? AND game_type=2 AND "
+                              "game_state IN ('OFF','FINAL')", (sid,)).fetchone()[0]
+        n_mp = con.execute("SELECT COUNT(*) FROM mp_team_games WHERE season=? AND situation='all'",
+                           (y,)).fetchone()[0]
+        n_feat = con.execute("SELECT COUNT(*) FROM model_games WHERE season=? AND win IS NOT NULL",
+                             (sid,)).fetchone()[0]
+        n_use = int((usable["season"] == sid).sum()) if len(usable) else 0
+        lines.append(f"  {y}-{str(y + 1)[2:]}: {n_games} final games, {n_mp} MoneyPuck team-games, "
+                     f"{n_feat} in feature table, {n_use} usable")
+        if n_games < 100 and y < start:
+            fixes.append(f"python3 -m nhl.ingest backfill --season {sid} --no-details")
+        elif need_moneypuck and n_mp == 0:
+            fixes.append(f"python3 -m nhl.ingest moneypuck --since {y}")
+    fixes = list(dict.fromkeys(fixes))
+    if any("moneypuck" in f for f in fixes):   # one MoneyPuck load covers every season after it
+        first = min(int(f.split()[-1]) for f in fixes if "moneypuck" in f)
+        fixes = [f for f in fixes if "moneypuck" not in f] + [f"python3 -m nhl.ingest moneypuck --since {first}"]
+    fixes.append("python3 -m nhl.features")
+    raise SystemExit(
+        "Not enough history to train on: models learn from earlier seasons and are checked on the "
+        f"current one, but usable games were found only in {found or 'no season'}.\n"
+        + "\n".join(lines) + "\n\nTo fix, run these from the project folder, then try again:\n  "
+        + "\n  ".join(fixes))
+
+
 def fit(df, y, xs, kind, cluster=None):
     X = sm.add_constant(df[xs].astype(float), has_constant="add")
     fam = sm.families.Binomial() if kind == "binary" else sm.families.Poisson()
@@ -198,6 +236,7 @@ def table(df, cols, heads):
 
 def report(con, out_path):
     df = load(con)
+    require_history(con, df)
     team = df
     game = df[df.is_home == 1].reset_index(drop=True)
     seasons = sorted(df.season.unique())
