@@ -11,12 +11,11 @@ import datetime as dt
 import sys
 import time
 
-from . import sources
+from . import moneypuck, sources
 from .db import DEFAULT_DB, connect
 
 FINAL_STATES = ("OFF", "FINAL")
 LIVE_STATES = ("LIVE", "CRIT")
-MP_TEAM_FIX = {"L.A": "LAK", "N.J": "NJD", "S.J": "SJS", "T.B": "TBL"}
 
 
 def now_utc() -> str:
@@ -167,27 +166,8 @@ def snapshot_standings(con, date="now"):
 # ---------------------------------------------------------------- MoneyPuck
 
 def load_moneypuck(con, since_season: int):
-    """since_season is a start year, e.g. 2023 for 2023-24."""
-    n = 0
-    for r in sources.moneypuck_team_games(since_season):
-        f = lambda k: float(r[k]) if r.get(k) not in (None, "") else None
-        team = MP_TEAM_FIX.get(r["playerTeam"], r["playerTeam"])
-        opp = MP_TEAM_FIX.get(r["opposingTeam"], r["opposingTeam"])
-        gd = r["gameDate"]
-        con.execute("INSERT OR REPLACE INTO mp_team_games VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-            int(r["gameId"]), team, opp, int(r["season"]), f"{gd[:4]}-{gd[4:6]}-{gd[6:8]}",
-            int(r["home_or_away"] == "HOME"), r["situation"],
-            f("xGoalsPercentage"), f("corsiPercentage"), f("fenwickPercentage"), f("iceTime"),
-            f("xGoalsFor"), f("xGoalsAgainst"), f("scoreVenueAdjustedxGoalsFor"),
-            f("scoreVenueAdjustedxGoalsAgainst"), f("goalsFor"), f("goalsAgainst"),
-            f("shotsOnGoalFor"), f("shotsOnGoalAgainst"), f("shotAttemptsFor"), f("shotAttemptsAgainst"),
-            f("highDangerShotsFor"), f("highDangerShotsAgainst"), f("highDangerxGoalsFor"),
-            f("highDangerxGoalsAgainst")))
-        n += 1
-        if n % 20000 == 0:
-            con.commit()
-    con.commit()
-    return n
+    """Team game-by-game (every column) plus skater/goalie/line season summaries."""
+    return moneypuck.load_all(con, since_season, log=lambda m: print(f"  {m}", flush=True))
 
 
 # ---------------------------------------------------------------- jobs
@@ -242,7 +222,7 @@ def job_watch(con, live_interval=60, idle_interval=900, mp_hour_utc=12, mp_since
             live = job_refresh(con)
             today = dt.date.today()
             if mp_since and mp_done != today and dt.datetime.now(dt.timezone.utc).hour >= mp_hour_utc:
-                log(con, "moneypuck", f"{load_moneypuck(con, mp_since)} rows")
+                log(con, "moneypuck", load_moneypuck(con, mp_since))
                 mp_done = today
         except Exception as ex:
             print(f"refresh failed: {ex}", file=sys.stderr)
@@ -276,7 +256,7 @@ def main(argv=None):
     elif a.cmd == "watch":
         job_watch(con, live_interval=a.live_interval, mp_since=a.moneypuck_since)
     elif a.cmd == "moneypuck":
-        log(con, "moneypuck", f"{load_moneypuck(con, a.since)} rows")
+        log(con, "moneypuck", load_moneypuck(con, a.since))
 
 
 if __name__ == "__main__":

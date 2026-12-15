@@ -29,14 +29,41 @@ Considered, not used yet:
 | `events` | every play-by-play event (shots, goals, hits, penalties, faceoffs) with coordinates and strength (`situation_code`) | NHL play-by-play |
 | `players` | player directory | NHL play-by-play rosters |
 | `standings_snapshots` | team × day (one snapshot per refresh day, so you get standings history going forward) | NHL standings |
-| `mp_team_games` | team × game × situation (xG, Corsi, high-danger) | MoneyPuck |
+| `mp_team_games` | team × game × situation: **every** MoneyPuck column, about 100 stats (see below) | MoneyPuck |
+| `mp_skater_seasons` | skater × season × situation, season to date: individual and on/off-ice xG, Corsi, Fenwick, game score, about 150 stats | MoneyPuck |
+| `mp_goalie_seasons` | goalie × season × situation: xG against vs goals against (GSAx), danger bands, rebounds | MoneyPuck |
+| `mp_line_seasons` | forward line / defense pair × season (5v5): xG%, Corsi%, Fenwick%, goals | MoneyPuck |
 | `ingest_log` | one row per job run | — |
+
+### MoneyPuck columns
+
+Columns use MoneyPuck's names converted to snake_case, with "xGoals" shortened to "xg"
+(`xGoalsFor` → `xg_for`, `I_F_xGoals` → `i_f_xg`, `onIce_corsiPercentage` → `on_ice_corsi_percentage`).
+A few core team columns have short names:
+
+| Stat | Column(s) in `mp_team_games` |
+|---|---|
+| Corsi (all shot attempts) | `shot_att_for`, `shot_att_against`, `corsi_pct` |
+| Fenwick (unblocked attempts) | `fenwick_for`, `fenwick_against`, `fenwick_pct` |
+| Score-adjusted Corsi / Fenwick | `score_adjusted_shots_attempts_for/against`, `score_adjusted_unblocked_shot_attempts_for/against` |
+| Expected goals | `xg_for`, `xg_against`, `xg_pct`, `score_venue_adj_xg_for/against`, `flurry_adjusted_xg_for/against` |
+| Danger bands | `hd_shots_for`, `hd_xg_for`, `medium_danger_shots_for`, `low_danger_xg_for`, … (and `_against`) |
+| Other events | `faceoffs_won_for`, `hits_for`, `takeaways_for`, `giveaways_for`, `penalties_for`, `rebounds_for`, … |
+
+In the season tables, `i_f_*` is the player's individual stats, `on_ice_f_*` / `on_ice_a_*` is
+everything for/against while they were on the ice, and `situation` is `all`, `5on5`, `5on4`, `4on5`
+or `other`. `icetime` is in seconds. The `*_percentage` columns are per-game or per-season ratios,
+so for multi-game totals, sum the raw counts instead of averaging percentages.
+
+Season files are snapshots: each load replaces that season's rows. Playoff files appear once the
+playoffs start. Names come from MoneyPuck as-is (a few accented letters are dropped); join on
+`player_id` to `players` for NHL spellings.
 
 ## Running it
 
 ```bash
 python -m nhl.ingest backfill --season 20262027   # ~5 min per season (box score + play-by-play for every game)
-python -m nhl.ingest moneypuck --since 2023       # ~10 s; seasons are start years
+python -m nhl.ingest moneypuck --since 2023       # ~15 s; team games + skater/goalie/line seasons; seasons are start years
 python -m nhl.ingest refresh                      # one-shot: recent games, newly final games, standings
 python -m nhl.ingest watch --moneypuck-since 2025 # run forever (see below)
 ```
@@ -71,6 +98,10 @@ python -m nhl.query --sql "select * from games where home_abbrev='TOR' order by 
 | `goalie_form` | Save % / GAA / record over the last N days |
 | `team_form` | Each team's last N games: GF/GA, 5v5 xG%, Corsi%, PDO (luck indicator) |
 | `todays_matchups` | Today's games with both teams' season form side by side |
+| `goalie_gsax` | Goalies ranked by goals saved above expected (daily) |
+| `team_possession` | Season Corsi%, score-adjusted Corsi%, Fenwick%, xG%, PDO by team (`:situation`) |
+| `skater_xg_leaders` | Skaters by expected goals, with finishing (G − xG) and on-ice CF%/FF%/xG% |
+| `top_lines` | Best 5v5 forward lines (`:position=line`) or D pairs (`pairing`) by xG share |
 
 To add a query, drop a `.sql` file in `queries/`. The first comment line is its description. Add
 `-- daily` to include it in `daily`, and `-- param: name=default` lines for `:name` binds.

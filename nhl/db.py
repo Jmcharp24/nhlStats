@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS standings_snapshots (
     PRIMARY KEY (snapshot_date, team_abbrev)
 );
 
--- MoneyPuck team-game advanced stats (xG, Corsi, danger shots). One row per team/game/situation.
+-- MoneyPuck team-game advanced stats. One row per team/game/situation. The columns below are the
+-- core set; the loader adds every other MoneyPuck column (Fenwick, score-adjusted, danger bands...).
 CREATE TABLE IF NOT EXISTS mp_team_games (
     game_id INTEGER, team_abbrev TEXT, opp_abbrev TEXT, season INTEGER, game_date TEXT,
     is_home INTEGER, situation TEXT,                -- all, 5on5, 5on4, 4on5, other
@@ -86,6 +87,21 @@ CREATE TABLE IF NOT EXISTS mp_team_games (
     PRIMARY KEY (game_id, team_abbrev, situation)
 );
 CREATE INDEX IF NOT EXISTS ix_mp_team ON mp_team_games(team_abbrev, game_date);
+
+-- MoneyPuck season-to-date summaries. Only key columns are declared here; the loader adds every
+-- stat column MoneyPuck publishes (snake_case). season = start year, season_type = regular/playoffs.
+CREATE TABLE IF NOT EXISTS mp_skater_seasons (
+    season INTEGER, season_type TEXT, player_id INTEGER, name TEXT, team TEXT, position TEXT,
+    situation TEXT, PRIMARY KEY (season, season_type, player_id, situation)
+);
+CREATE TABLE IF NOT EXISTS mp_goalie_seasons (
+    season INTEGER, season_type TEXT, player_id INTEGER, name TEXT, team TEXT, position TEXT,
+    situation TEXT, PRIMARY KEY (season, season_type, player_id, situation)
+);
+CREATE TABLE IF NOT EXISTS mp_line_seasons (           -- forward lines and defense pairs
+    season INTEGER, season_type TEXT, line_id TEXT, name TEXT, team TEXT, position TEXT,
+    situation TEXT, PRIMARY KEY (season, season_type, line_id, situation)
+);
 
 CREATE TABLE IF NOT EXISTS ingest_log (
     run_at TEXT, job TEXT, detail TEXT

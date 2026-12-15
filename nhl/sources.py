@@ -3,11 +3,13 @@ import csv
 import io
 import json
 import time
+import urllib.error
 import urllib.request
 
 UA = "nhl-data-pipeline/0.1"
 NHL_WEB = "https://api-web.nhle.com/v1"
 NHL_STATS = "https://api.nhle.com/stats/rest/en"
+MONEYPUCK_SUMMARY = "https://moneypuck.com/moneypuck/playerData/seasonSummary"
 MONEYPUCK_GAMES = "https://moneypuck.com/moneypuck/playerData/careers/gameByGame/all_teams.csv"
 
 _MIN_INTERVAL = 0.25  # seconds between NHL requests; be polite, the API is unofficial
@@ -25,6 +27,10 @@ def _get(url: str, timeout: int = 30, retries: int = 4) -> bytes:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=timeout) as r:  # follows redirects
                 return r.read()
+        except urllib.error.HTTPError as ex:
+            if ex.code == 404 or attempt == retries - 1:
+                raise
+            time.sleep(2 ** attempt)
         except Exception:
             if attempt == retries - 1:
                 raise
@@ -64,3 +70,15 @@ def moneypuck_team_games(min_season: int):
         for row in reader:
             if int(row["season"]) >= min_season:
                 yield row
+
+
+def moneypuck_season_summary(season: int, season_type: str, kind: str):
+    """Season-to-date MoneyPuck file (kind = skaters, goalies, lines, teams) as a list of dicts,
+    or None if it does not exist yet (e.g. playoffs that have not started)."""
+    try:
+        data = _get(f"{MONEYPUCK_SUMMARY}/{season}/{season_type}/{kind}.csv", timeout=120)
+    except urllib.error.HTTPError as ex:
+        if ex.code == 404:
+            return None
+        raise
+    return list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
