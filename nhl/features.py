@@ -7,7 +7,8 @@ Every regular-season game gets two rows in `model_team_games`, one per team (`is
 apart; `WHERE is_home = 1` gives one row per game). Each day's rows are built from the state left
 by *earlier* days, then that day's results are added to the state, so every input is something
 known before puck drop. Games not played yet get inputs but NULL outputs, so the same table serves
-for predicting upcoming games.
+for predicting upcoming games: their rest, travel and game number follow the schedule (including
+other games not played yet), while results-based inputs are as of the last final game.
 
 Inputs (each team's own, then the opponent's with an `opp_` prefix):
   season_game_no   this team's game number in the season
@@ -169,13 +170,14 @@ def build(con, log=print):
         return VENUES.get(v)
 
     mp = mp_components(con)
+    today = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=5)).date()  # US Eastern date
     unknown = set()
     state = {}
     rows = []
     for date_str, day in itertools.groupby(games, key=lambda g: g["game_date"]):
         day = list(day)
         date = dt.date.fromisoformat(date_str)
-        finished = []
+        finished, scheduled = [], []
         # 1) inputs for every game today, from state built on earlier days only
         for g in day:
             loc = VENUES.get(g["venue"])
@@ -202,6 +204,8 @@ def build(con, log=print):
                 rows.append([row[c] for c in ALL_COLS])
             if final:
                 finished.append((g, loc))
+            elif date >= today:
+                scheduled.append((g, loc))
         # 2) then fold today's results into each team's state
         for g, loc in finished:
             for team, gf, ga in ((g["home_abbrev"], g["home_score"], g["away_score"]),
@@ -213,6 +217,13 @@ def build(con, log=print):
                 c = mp.get((g["game_id"], team))
                 if c and all(k in c for k in ("all", "5on5", "5on4", "4on5")):
                     st["adv"].append(c)   # MoneyPuck posts a day late: a missing game is skipped
+        # games not played yet still move the schedule along (rest, travel, game number), so a
+        # game two days out sees tomorrow's game; results-based inputs stay as of the last final
+        for g, loc in scheduled:
+            for team in (g["home_abbrev"], g["away_abbrev"]):
+                st = state[(g["season"], team)]
+                st["last_date"], st["loc"] = date, loc
+                st["gp"] += 1
 
     con.execute("DROP VIEW IF EXISTS model_games")
     con.execute("DROP TABLE IF EXISTS model_team_games")

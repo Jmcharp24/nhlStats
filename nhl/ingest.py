@@ -221,7 +221,7 @@ def next_start_seconds(con):
     return (start - dt.datetime.now(dt.timezone.utc)).total_seconds()
 
 
-def job_watch(con, live_interval=60, idle_interval=900, mp_hour_utc=12, mp_since=None):
+def job_watch(con, live_interval=60, idle_interval=900, mp_hour_utc=12, mp_since=None, predict=False):
     """Run forever. Polls every `live_interval`s while games are live, otherwise sleeps until
     the next puck drop (capped at `idle_interval`). Reloads MoneyPuck once per day."""
     mp_done = None
@@ -231,6 +231,10 @@ def job_watch(con, live_interval=60, idle_interval=900, mp_hour_utc=12, mp_since
             today = dt.date.today()
             if mp_since and mp_done != today and dt.datetime.now(dt.timezone.utc).hour >= mp_hour_utc:
                 log(con, "moneypuck", load_moneypuck(con, mp_since))
+                features.build(con, log=lambda m: None)
+                if predict:  # needs requirements-model.txt; runs once a day after fresh MoneyPuck data
+                    from . import predict as P
+                    P.run(con, log=lambda m: log(con, "predict", m))
                 mp_done = today
         except Exception as ex:
             print(f"refresh failed: {ex}", file=sys.stderr)
@@ -253,6 +257,8 @@ def main(argv=None):
     w = sub.add_parser("watch"); w.add_argument("--live-interval", type=int, default=60)
     w.add_argument("--moneypuck-since", type=int, default=None,
                    help="also reload MoneyPuck daily for seasons >= this start year")
+    w.add_argument("--predict", action="store_true",
+                   help="after the daily MoneyPuck load, refresh predictions (needs requirements-model.txt)")
     m = sub.add_parser("moneypuck"); m.add_argument("--since", type=int, required=True)
     a = ap.parse_args(argv)
 
@@ -262,7 +268,9 @@ def main(argv=None):
     elif a.cmd == "refresh":
         job_refresh(con)
     elif a.cmd == "watch":
-        job_watch(con, live_interval=a.live_interval, mp_since=a.moneypuck_since)
+        if a.predict and not a.moneypuck_since:
+            ap.error("--predict needs --moneypuck-since (predictions run after the daily MoneyPuck load)")
+        job_watch(con, live_interval=a.live_interval, mp_since=a.moneypuck_since, predict=a.predict)
     elif a.cmd == "moneypuck":
         log(con, "moneypuck", load_moneypuck(con, a.since))
 

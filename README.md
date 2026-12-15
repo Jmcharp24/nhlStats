@@ -204,6 +204,33 @@ or home − away per game), plus both-team sums (combined pace, goaltending, fin
 PCA and clustering are fit on earlier seasons only. Each game's type and component scores are
 written to `reports/advanced_report_clusters.csv`.
 
+## Predicting upcoming games
+
+```bash
+python3 -m nhl.predict            # every scheduled game from today on
+python3 -m nhl.predict --days 3   # just the next 3 days
+```
+
+For every upcoming game: home win probability, expected goals for each team and in total,
+over/under probabilities (each team 1.5 / 2.5 / 3.5, game 5.5 / 6.5 / 7.5), and its matchup type
+with a short description and that type's historical home-win rate.
+
+- **Model choice is automatic, per outcome.** Each candidate set of inputs from `nhl.advanced` is
+  fit on earlier seasons and scored on the current one. The best one is refit on every final game
+  and used for the predictions; the choice and its scores are in the `prediction_models` table.
+  Because each outcome has its own model, the win probability and the expected goals can
+  occasionally point different ways.
+- **Inputs for future games.** Rest days, back-to-backs and travel follow the schedule, including
+  other games not yet played. Form and MoneyPuck stats are as of the last final game.
+- **Where results go.** `predictions` holds the latest run; `prediction_history` keeps every
+  run. The `upcoming_predictions` query (daily) shows them in the query page, and
+  `prediction_results` grades the last pre-game prediction against final results (pick
+  accuracy, and Brier scores next to a base-rate guess).
+- **Keeping it current.** Add `--predict` to the watch loop to refresh predictions once a day,
+  after the MoneyPuck load:
+  `python3 -m nhl.ingest watch --moneypuck-since 2025 --predict`. Or schedule
+  `python3 -m nhl.predict` daily after the MoneyPuck load.
+
 ## Roadmap: next modeling steps
 
 The data already supports team-level outcome models: MoneyPuck history goes back to 2008, and NHL

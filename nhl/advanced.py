@@ -79,8 +79,8 @@ def pretty(col):
     return ("gap: " if col.startswith("gap: ") else "") + NAMES.get(key, key)
 
 
-def prep(con):
-    df = load(con)
+def prep(con, upcoming=False):
+    df = load(con, upcoming=upcoming)
     for w in ("std", "l5"):
         df = add_matchup_cols(df, w)
     need = [f"{p}{w}_{s}" for p in ("", "opp_") for w in ("std", "l5") for s in ADV_STATS]
@@ -135,22 +135,34 @@ def fit_structure(game, test_season, window="std", k_range=range(2, 9), pick_fro
     # k = 2 or 3 usually scores best on silhouette for continuous data, but only re-draws the
     # "who is better" line; for scenario segments take the best-separated k among pick_from
     k = max(pick_from, key=sil.get)
-    Z_all = pca.transform(scaler.transform(game[cols]))
-    labels = models[k].predict(Z_all / spread)
-    out = game.copy()
-    for i in range(n_pc):
-        out[f"pc{i + 1}"] = Z_all[:, i]
-    # name clusters A, B, ... in order of their mean PC1 (PC1 is oriented so + = home edge below)
+    # orient PC1 so + = home team better, and name types A, B, ... from strongest home edge down
     load1 = pd.Series(pca.components_[0], index=cols)
     sign = 1 if load1[f"gap_{window}_xg_pct_5v5"] >= 0 else -1
-    if sign < 0:
-        out["pc1"] *= -1
-        pca.components_[0] *= -1
-    order = np.argsort([-out.loc[labels == c, "pc1"].mean() for c in range(k)])
-    rename = {c: "ABCDEFGH"[i] for i, c in enumerate(order)}
-    out["cluster"] = [rename[c] for c in labels]
-    return {"cols": cols, "scaler": scaler, "pca_full": pca_full, "pca": pca, "n_pc": n_pc,
-            "sil": sil, "k": k, "data": out}
+    pca.components_[0] *= sign
+    s = {"cols": cols, "scaler": scaler, "pca_full": pca_full, "pca": pca, "n_pc": n_pc, "sil": sil,
+         "k": k, "km": models[k], "spread": spread, "sign": sign, "rename": None}
+    raw = assign(s, game, labels_only=True)
+    pc1 = pca.transform(scaler.transform(game[cols]))[:, 0]
+    order = np.argsort([-pc1[raw == c].mean() for c in range(k)])
+    s["rename"] = {c: "ABCDEFGH"[i] for i, c in enumerate(order)}
+    s["data"] = assign(s, game)
+    return s
+
+
+def assign(s, df, labels_only=False):
+    """Principal-component scores and matchup type for any games, using the fitted structure.
+    Works for upcoming games too: only pre-game inputs are used."""
+    Z = s["pca"].transform(s["scaler"].transform(df[s["cols"]]))
+    Zk = Z.copy()
+    Zk[:, 0] *= s["sign"]                     # k-means was fit before PC1 was re-oriented
+    labels = s["km"].predict(Zk / s["spread"])
+    if labels_only:
+        return labels
+    out = df.copy()
+    for i in range(s["n_pc"]):
+        out[f"pc{i + 1}"] = Z[:, i]
+    out["cluster"] = [s["rename"][c] for c in labels]
+    return out
 
 
 def cluster_profiles(s, test_season):

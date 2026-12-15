@@ -58,8 +58,11 @@ BLOCKS = {  # the three versions of the last-n inputs compared for every window
 }
 
 
-def load(con):
-    df = pd.read_sql("SELECT * FROM model_team_games WHERE win IS NOT NULL", con)
+def load(con, upcoming=False):
+    """Final games (default), or games not yet played from today on (US Eastern) for predictions."""
+    where = ("win IS NULL AND game_date >= date('now', '-5 hours')" if upcoming
+             else "win IS NOT NULL")
+    df = pd.read_sql(f"SELECT * FROM model_team_games WHERE {where}", con)
     for p in ("", "opp_"):
         df[p + "travel_k"] = df[p + "travel_miles"] / 1000.0
         df[p + "rest_days"] = df[p + "rest_days"].clip(upper=4)   # long breaks (all-star etc.) capped

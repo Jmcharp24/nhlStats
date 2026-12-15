@@ -103,6 +103,30 @@ CREATE TABLE IF NOT EXISTS mp_line_seasons (           -- forward lines and defe
     situation TEXT, PRIMARY KEY (season, season_type, line_id, situation)
 );
 
+-- Predictions for upcoming games (python -m nhl.predict). `predictions` holds the latest run;
+-- `prediction_history` keeps every run so predictions can be graded once games are final.
+CREATE TABLE IF NOT EXISTS predictions (
+    game_id INTEGER PRIMARY KEY, game_date TEXT, start_utc TEXT, away TEXT, home TEXT,
+    matchup_type TEXT, type_description TEXT, type_home_win_hist REAL,
+    p_home_win REAL, home_xg REAL, away_xg REAL, exp_total REAL,
+    p_home_over_1_5 REAL, p_home_over_2_5 REAL, p_home_over_3_5 REAL,
+    p_away_over_1_5 REAL, p_away_over_2_5 REAL, p_away_over_3_5 REAL,
+    p_over_5_5 REAL, p_over_6_5 REAL, p_over_7_5 REAL, predicted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS prediction_history (
+    game_id INTEGER, game_date TEXT, start_utc TEXT, away TEXT, home TEXT,
+    matchup_type TEXT, type_description TEXT, type_home_win_hist REAL,
+    p_home_win REAL, home_xg REAL, away_xg REAL, exp_total REAL,
+    p_home_over_1_5 REAL, p_home_over_2_5 REAL, p_home_over_3_5 REAL,
+    p_away_over_1_5 REAL, p_away_over_2_5 REAL, p_away_over_3_5 REAL,
+    p_over_5_5 REAL, p_over_6_5 REAL, p_over_7_5 REAL, predicted_at TEXT,
+    PRIMARY KEY (game_id, predicted_at)
+);
+CREATE TABLE IF NOT EXISTS prediction_models (     -- which inputs each outcome's model uses
+    outcome TEXT PRIMARY KEY, level TEXT, inputs TEXT, metric TEXT,
+    held_out_score REAL, held_out_base_rate REAL, held_out_earlier_best REAL, fitted_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS ingest_log (
     run_at TEXT, job TEXT, detail TEXT
 );
