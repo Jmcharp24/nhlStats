@@ -150,6 +150,7 @@ game, one per team; the view `model_games` (= `WHERE is_home = 1`) has one row p
 | `travel_miles` | miles from the previous game's venue (or home arena before game 1) to this one |
 | `l{n}_team_over_{1_5,2_5,3_5}` / `l{n}_team_under_…` | in the team's last n games (n = 1–5), how often it scored over / under the line |
 | `l{n}_game_over_{5_5,6_5,7_5}` / `l{n}_game_under_…` | same for total goals in those games |
+| `l{n}_gf_per_game` / `l{n}_ga_per_game` | goals for / against per game over the team's last n games |
 
 | Outputs (this game) | |
 |---|---|
@@ -172,8 +173,10 @@ python3 -m nhl.ingest backfill --season 20232024 --no-details
    number of tests (false discovery rate). Under counts are skipped because under = n − over.
 2. **Schedule effects.** Home ice, rest and travel together, as multiplicative effects with
    confidence intervals.
-3. **Recency.** For each n = 1–5, a joint test of whether the last-n block adds anything to
-   home + rest + travel, plus an out-of-sample check: fit on earlier seasons, score the current
+3. **Recency.** For each n = 1–5, three versions of the last-n block are compared: the
+   over/under counts, the goals for/against averages, and both. Each gets a joint test of whether
+   it adds anything to home + rest + travel, plus a test of whether the averages add anything
+   beyond the counts, and an out-of-sample check: fit on earlier seasons, score the current
    one, and compare with just predicting the base rate.
 
 Team-level models use standard errors clustered by game, because the two rows of a game aren't

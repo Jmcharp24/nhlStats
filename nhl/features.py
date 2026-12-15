@@ -18,7 +18,9 @@ Inputs (each team's own, then the opponent's with an `opp_` prefix):
   l{n}_team_over_{x} / l{n}_team_under_{x}    over the team's last n games (n = 1..5), how many
                    times it scored over / under x goals (x = 1.5, 2.5, 3.5)
   l{n}_game_over_{x} / l{n}_game_under_{x}    same for total goals in those games (x = 5.5, 6.5, 7.5)
-  Rolling counts are NULL until the team has played n games that season.
+  l{n}_gf_per_game / l{n}_ga_per_game         the team's goals for / against per game over its
+                   last n games
+  Rolling inputs are NULL until the team has played n games that season.
 
 Outputs (this game; NULL until it is final):
   goals_for, goals_against, total_goals, win, went_to_ot,
@@ -49,7 +51,8 @@ ROLLING_COLS = [f"l{n}_{kind}_{side}_{tag(x)}"
                 for kind, lines in (("team", TEAM_LINES), ("game", GAME_LINES))
                 for side in ("over", "under")
                 for x in lines]
-PRE_COLS = ["season_game_no", "rest_days", "back_to_back", "travel_miles"] + ROLLING_COLS
+AVG_COLS = [f"l{n}_{k}_per_game" for n in WINDOWS for k in ("gf", "ga")]
+PRE_COLS = ["season_game_no", "rest_days", "back_to_back", "travel_miles"] + ROLLING_COLS + AVG_COLS
 OUT_COLS = (["goals_for", "goals_against", "total_goals", "win", "went_to_ot"]
             + [f"team_{side}_{tag(x)}" for side in ("over", "under") for x in TEAM_LINES]
             + [f"game_{side}_{tag(x)}" for side in ("over", "under") for x in GAME_LINES])
@@ -85,6 +88,8 @@ def pre_game(st, game_date, game_loc):
         for x in GAME_LINES:
             f[f"l{n}_game_over_{tag(x)}"] = None if last is None else sum(t > x for _, t in last)
             f[f"l{n}_game_under_{tag(x)}"] = None if last is None else sum(t < x for _, t in last)
+        f[f"l{n}_gf_per_game"] = None if last is None else round(sum(gf for gf, _ in last) / n, 3)
+        f[f"l{n}_ga_per_game"] = None if last is None else round(sum(t - gf for gf, t in last) / n, 3)
     return f
 
 
@@ -153,6 +158,7 @@ def build(con, log=print):
     types = {c: "INTEGER" for c in ALL_COLS}
     types.update({"game_date": "TEXT", "team": "TEXT", "opp": "TEXT", "venue": "TEXT",
                   "travel_miles": "REAL", "opp_travel_miles": "REAL"})
+    types.update({p + c: "REAL" for c in AVG_COLS for p in ("", "opp_")})
     con.execute(f"CREATE TABLE model_team_games ({', '.join(f'{c} {types[c]}' for c in ALL_COLS)},"
                 " PRIMARY KEY (game_id, team))")
     con.executemany(f"INSERT INTO model_team_games VALUES ({', '.join('?' * len(ALL_COLS))})", rows)

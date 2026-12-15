@@ -26,6 +26,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from scipy.stats import chi2
 from statsmodels.stats.multitest import multipletests
 
 from .db import DEFAULT_DB, connect
@@ -43,6 +44,18 @@ def rolling(n, prefix=""):
     """Rolling 'over' inputs for window n, as rates (count / n) so effects compare across n."""
     return ([f"{prefix}l{n}_team_over_{tag(x)}" for x in TEAM_LINES]
             + [f"{prefix}l{n}_game_over_{tag(x)}" for x in GAME_LINES])
+
+
+def averages(n, prefix=""):
+    """Goals for / against per game over the last n games (already per-game, not divided again)."""
+    return [f"{prefix}l{n}_gf_per_game", f"{prefix}l{n}_ga_per_game"]
+
+
+BLOCKS = {  # the three versions of the last-n inputs compared for every window
+    "counts": lambda n: rolling(n) + rolling(n, "opp_"),
+    "averages": lambda n: averages(n) + averages(n, "opp_"),
+    "both": lambda n: rolling(n) + rolling(n, "opp_") + averages(n) + averages(n, "opp_"),
+}
 
 
 def load(con):
@@ -76,7 +89,7 @@ def label(feature, level):
 
 def screen(team, game):
     rows = []
-    feats = SCHEDULE + [c for n in WINDOWS for p in ("", "opp_") for c in rolling(n, p)]
+    feats = SCHEDULE + [c for n in WINDOWS for p in ("", "opp_") for c in rolling(n, p) + averages(n, p)]
     for level, data, targets, cluster in (("team", team, TEAM_TARGETS, "game_id"),
                                           ("game", game, GAME_TARGETS, None)):
         for y, kind in targets.items():
@@ -102,47 +115,51 @@ def log_loss(y, p):
     return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
 
 
+def block_p(full, reduced, names, clustered):
+    """Joint test that the `names` coefficients are all zero. Clustered team-level fits use a
+    Wald test (the two rows of a game are correlated); game-level fits use a likelihood ratio."""
+    if clustered:
+        idx = list(full.params.index)
+        R = np.zeros((len(names), len(idx)))
+        for i, nm in enumerate(names):
+            R[i, idx.index(nm)] = 1
+        return float(full.wald_test(R, scalar=True).pvalue)
+    return float(chi2.sf(2 * (full.llf - reduced.llf), len(names)))
+
+
+def oos_score(model, test, y, xs, kind):
+    pred = model.predict(sm.add_constant(test[xs].astype(float), has_constant="add"))
+    return log_loss(test[y], pred) if kind == "binary" else float(np.mean(np.abs(test[y] - pred)))
+
+
 def recency(team, game, test_season):
+    """For each outcome and window n: does each version of the last-n block improve on home + rest
+    + travel, do the goal averages add anything beyond the over/under counts, and how does each
+    version score on the held-out season?"""
     out = []
     for level, data, targets, cluster in (("team", team, TEAM_TARGETS, "game_id"),
                                           ("game", game, GAME_TARGETS, None)):
         base_x = SCHEDULE + (["is_home"] if level == "team" else [])
         train, test = data[data.season < test_season], data[data.season == test_season]
         for y, kind in targets.items():
-            m0_full = fit(data, y, base_x, kind, cluster)
-            m0 = fit(train, y, base_x, kind)
-            Xt0 = sm.add_constant(test[base_x].astype(float), has_constant="add")
-            if kind == "binary":
-                naive = log_loss(test[y], np.full(len(test), train[y].mean()))
-                sched = log_loss(test[y], m0.predict(Xt0))
-            else:
-                naive = float(np.mean(np.abs(test[y] - train[y].mean())))
-                sched = float(np.mean(np.abs(test[y] - m0.predict(Xt0))))
+            m0 = fit(data, y, base_x, kind, cluster)
+            naive = (log_loss(test[y], np.full(len(test), train[y].mean())) if kind == "binary"
+                     else float(np.mean(np.abs(test[y] - train[y].mean()))))
+            sched = oos_score(fit(train, y, base_x, kind), test, y, base_x, kind)
             for n in WINDOWS:
-                xs = base_x + rolling(n) + rolling(n, "opp_")
-                m1_full = fit(data, y, xs, kind, cluster)
-                # likelihood-ratio test of the rolling block (nested models, same rows)
-                lr = 2 * (m1_full.llf - m0_full.llf)
-                k = len(xs) - len(base_x)
-                from scipy.stats import chi2
-                p_lr = float(chi2.sf(lr, k))
-                if level == "team":
-                    # rows within a game are correlated: a Wald test with clustered SEs is the safer check
-                    names = rolling(n) + rolling(n, "opp_")
-                    R = np.zeros((k, len(m1_full.params)))
-                    for i, nm in enumerate(names):
-                        R[i, list(m1_full.params.index).index(nm)] = 1
-                    p_lr = float(m1_full.wald_test(R, scalar=True).pvalue)
-                m1 = fit(train, y, xs, kind)
-                Xt1 = sm.add_constant(test[xs].astype(float), has_constant="add")
-                if kind == "binary":
-                    roll = log_loss(test[y], m1.predict(Xt1))
-                else:
-                    roll = float(np.mean(np.abs(test[y] - m1.predict(Xt1))))
-                out.append({"level": level, "outcome": y, "metric": "log loss" if kind == "binary" else "MAE",
-                            "n": n, "p_rolling_block": p_lr,
-                            "pseudo_r2": 1 - m1_full.llf / m1_full.llnull,
-                            "oos_naive": naive, "oos_schedule": sched, "oos_with_rolling": roll})
+                row = {"level": level, "outcome": y, "metric": "log loss" if kind == "binary" else "MAE",
+                       "n": n, "oos_naive": naive, "oos_schedule": sched}
+                fits = {}
+                for name, cols in BLOCKS.items():
+                    xs = base_x + cols(n)
+                    fits[name] = fit(data, y, xs, kind, cluster)
+                    row[f"p_{name}"] = block_p(fits[name], m0, cols(n), cluster is not None)
+                    row[f"r2_{name}"] = 1 - fits[name].llf / fits[name].llnull
+                    row[f"oos_{name}"] = oos_score(fit(train, y, xs, kind), test, y, xs, kind)
+                # do the averages add anything once the counts are in?
+                row["p_avg_beyond_counts"] = block_p(fits["both"], fits["counts"],
+                                                     BLOCKS["averages"](n), cluster is not None)
+                out.append(row)
     return pd.DataFrame(out)
 
 
@@ -217,15 +234,30 @@ def report(con, out_path):
         md += [f"**{y}**", "", table(s, ["input", lambda r: f"{r.effect:.3f}",
                                            lambda r: f"{r.lo:.3f}–{r.hi:.3f}", lambda r: fmt_p(r.p)],
                                      ["input", "effect", "95% CI", "p"]), ""]
-    md += ["## 3. Recency: does the last-n-games block add anything?",
-           "Each model already has home ice, rest and travel; the test is whether the rolling "
-           "over/under block (both teams, all lines) adds information. `p` is the joint test of the "
-           "block; out-of-sample columns are on the held-out season (lower is better).", ""]
-    md.append(table(rec, ["outcome", "n", lambda r: fmt_p(r.p_rolling_block), lambda r: f"{r.pseudo_r2:.4f}",
-                          "metric", lambda r: f"{r.oos_naive:.4f}", lambda r: f"{r.oos_schedule:.4f}",
-                          lambda r: f"{r.oos_with_rolling:.4f}"],
-                    ["outcome", "n", "p (block)", "pseudo R²", "metric", "base rate", "schedule only",
-                     "schedule + last n"]))
+    md += ["## 3. Recency: what do the last-n inputs add?",
+           "Every model already has home ice, rest and travel. Three versions of the last-n block "
+           "(both teams) are compared for each window:",
+           "- **counts**: the over/under counts (all team and game lines)",
+           "- **averages**: goals for and against per game",
+           "- **both**: counts + averages", "",
+           "`p` columns are joint tests of each block; `avg | counts` tests whether the averages add "
+           "anything once the counts are in. Out-of-sample columns score the held-out season (lower is "
+           "better); **bold** marks the best of the five for that row.", ""]
+    for y in rec.outcome.unique():
+        r = rec[rec.outcome == y]
+        md += [f"**{y}** ({r.metric.iloc[0]})", ""]
+        def best(row, col):
+            cands = ["oos_naive", "oos_schedule", "oos_counts", "oos_averages", "oos_both"]
+            v = f"{row[col]:.4f}"
+            return f"**{v}**" if row[col] == min(row[c] for c in cands) else v
+        md.append(table(r, ["n", lambda x: fmt_p(x.p_counts), lambda x: fmt_p(x.p_averages),
+                            lambda x: fmt_p(x.p_both), lambda x: fmt_p(x.p_avg_beyond_counts),
+                            lambda x: best(x, "oos_naive"), lambda x: best(x, "oos_schedule"),
+                            lambda x: best(x, "oos_counts"), lambda x: best(x, "oos_averages"),
+                            lambda x: best(x, "oos_both")],
+                        ["n", "p counts", "p averages", "p both", "p avg \\| counts", "OOS base rate",
+                         "OOS schedule", "OOS + counts", "OOS + averages", "OOS + both"]))
+        md.append("")
     md.append("")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:
