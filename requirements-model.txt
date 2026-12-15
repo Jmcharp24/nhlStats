@@ -1,0 +1,5 @@
+# Only needed for modeling (python -m nhl.model). The data pipeline itself has no dependencies.
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+statsmodels>=0.14

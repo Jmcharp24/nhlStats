@@ -11,7 +11,7 @@ import datetime as dt
 import sys
 import time
 
-from . import moneypuck, sources
+from . import features, moneypuck, sources
 from .db import DEFAULT_DB, connect
 
 FINAL_STATES = ("OFF", "FINAL")
@@ -132,10 +132,13 @@ def load_game_details(con, game_id: int):
     con.commit()
 
 
-def load_pending_details(con, limit=None):
+def load_pending_details(con, since=None, season=None):
+    """Load box score + play-by-play for final games that don't have them yet, optionally only
+    games on/after `since` (refresh) or in one `season` (backfill)."""
     rows = con.execute(
         f"""SELECT game_id FROM games WHERE details_loaded=0 AND game_state IN {FINAL_STATES}
-            AND game_type IN (2,3) ORDER BY game_date {'LIMIT %d' % limit if limit else ''}""").fetchall()
+            AND game_type IN (2,3) AND game_date >= ? AND (? IS NULL OR season = ?)
+            ORDER BY game_date""", (since or "", season, season)).fetchall()
     for i, r in enumerate(rows, 1):
         try:
             load_game_details(con, r["game_id"])
@@ -188,7 +191,7 @@ def job_backfill(con, season: int, details=True):
         total += n
     log(con, "backfill", f"season {season}: {total} schedule rows through {min(end, today)}")
     if details:
-        n = load_pending_details(con)
+        n = load_pending_details(con, season=season)
         log(con, "backfill", f"loaded details for {n} final games")
 
 
@@ -197,8 +200,13 @@ def job_refresh(con):
     last_week = (dt.date.today() - dt.timedelta(days=7)).isoformat()
     load_schedule_week(con, last_week)
     load_schedule_week(con, "now")
-    n = load_pending_details(con)
+    # only recent games: seasons backfilled with --no-details are not pulled in by the refresh
+    n = load_pending_details(con, since=(dt.date.today() - dt.timedelta(days=14)).isoformat())
     s = snapshot_standings(con)
+    try:
+        features.build(con, log=lambda m: None)  # keep model_team_games current (<1 s)
+    except Exception as ex:
+        print(f"  ! feature build failed: {ex}", file=sys.stderr)
     live = con.execute(f"SELECT COUNT(*) FROM games WHERE game_state IN {LIVE_STATES}").fetchone()[0]
     log(con, "refresh", f"{n} games finalized, {s} standings rows, {live} live")
     return live

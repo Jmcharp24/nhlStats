@@ -128,7 +128,58 @@ data. Saved queries are written to `queries/*.sql`, so they also work with `pyth
 The page only listens on your own computer; add `--host 0.0.0.0` to open it from a phone on the
 same Wi-Fi.
 
-## Roadmap: phase 3, modeling
+## Modeling
+
+```bash
+pip install -r requirements-model.txt   # numpy, pandas, scipy, statsmodels (only needed for this step)
+python3 -m nhl.features                 # rebuild the feature table (refresh also does this)
+python3 -m nhl.model                    # tests + models -> reports/model_report.md
+```
+
+### Feature table: `model_team_games`
+
+`nhl.features` walks through the schedule one day at a time. Each day's inputs are computed only
+from earlier days, then that day's results are added. So every input is known before puck drop,
+and upcoming games get inputs too, with outputs left NULL. There are two rows per regular-season
+game, one per team; the view `model_games` (= `WHERE is_home = 1`) has one row per game.
+
+| Inputs (team's own, and `opp_` for the opponent) | |
+|---|---|
+| `rest_days` | full days off since the previous game (0 = back-to-back); NULL for game 1 |
+| `back_to_back` | 1 if `rest_days` = 0 |
+| `travel_miles` | miles from the previous game's venue (or home arena before game 1) to this one |
+| `l{n}_team_over_{1_5,2_5,3_5}` / `l{n}_team_under_…` | in the team's last n games (n = 1–5), how often it scored over / under the line |
+| `l{n}_game_over_{5_5,6_5,7_5}` / `l{n}_game_under_…` | same for total goals in those games |
+
+| Outputs (this game) | |
+|---|---|
+| `goals_for`, `goals_against`, `total_goals`, `win`, `went_to_ot` | |
+| `team_over/under_{1_5,2_5,3_5}`, `game_over/under_{5_5,6_5,7_5}` | 0/1 |
+
+Rolling counts reset each season and are NULL until a team has played n games. A shootout counts
+as one goal for the winner (the NHL and sportsbook convention). Venue coordinates are in
+`nhl/venues.py`; add new outdoor or Global Series venues there.
+
+More seasons make the tests stronger. Final scores and venues for past seasons load quickly
+without box scores:
+```bash
+python3 -m nhl.ingest backfill --season 20232024 --no-details
+```
+
+### What `nhl.model` does
+
+1. **Screen.** Every input × every outcome as its own regression, with p-values corrected for the
+   number of tests (false discovery rate). Under counts are skipped because under = n − over.
+2. **Schedule effects.** Home ice, rest and travel together, as multiplicative effects with
+   confidence intervals.
+3. **Recency.** For each n = 1–5, a joint test of whether the last-n block adds anything to
+   home + rest + travel, plus an out-of-sample check: fit on earlier seasons, score the current
+   one, and compare with just predicting the base rate.
+
+Team-level models use standard errors clustered by game, because the two rows of a game aren't
+independent.
+
+## Roadmap: next modeling steps
 
 The data already supports team-level outcome models: MoneyPuck history goes back to 2008, and NHL
 detail can be backfilled season by season. Planned approach:
